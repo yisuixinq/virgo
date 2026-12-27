@@ -957,10 +957,11 @@ static void virgo_go_to_desk(Virgo *v, unsigned desk)
 	virgo_save(v);
 }
 
-/* Help is a small custom window rendered with the fixed pitch "NSimSun"
-   font (CJK = 2 cells, ASCII = 1 cell) so the two columns line up exactly.
-   No system sound is played. */
-static wchar_t g_help_text[1200];
+/* Help is a small custom window drawn with ClearType UI fonts: commands in
+   "Consolas" at a fixed left column, descriptions in "Microsoft YaHei UI"
+   at a fixed right column, so both columns line up despite proportional
+   fonts.  No system sound is played. */
+static wchar_t g_help_text[1600];
 static HWND g_help_hwnd;
 
 static LRESULT CALLBACK help_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -968,24 +969,122 @@ static LRESULT CALLBACK help_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	if (msg == WM_PAINT) {
 		PAINTSTRUCT ps;
 		HDC dc = BeginPaint(hwnd, &ps);
-		RECT rc;
-		HFONT font, old;
+		RECT rc, r;
+		HFONT body, cmd, title, bold, old;
+		TEXTMETRICW tm;
+		wchar_t line[300];
+		int dpi, y, lineH, descX, x, len, tab, idx, i, ln;
 		GetClientRect(hwnd, &rc);
-		rc.left = 14;
-		rc.top = 12;
-		rc.right -= 14;
-		rc.bottom -= 10;
-		font = CreateFontW(-16, 0, 0, 0, FW_NORMAL, 0, 0, 0,
+		dpi = GetDeviceCaps(dc, LOGPIXELSY);
+		body = CreateFontW(-MulDiv(15, dpi, 96), 0, 0, 0, FW_NORMAL, 0, 0, 0,
 						   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-						   CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY,
-						   FIXED_PITCH | FF_MODERN, L"NSimSun");
-		old = font ? (HFONT)SelectObject(dc, font) : NULL;
+						   CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+						   DEFAULT_PITCH, L"Microsoft YaHei UI");
+		cmd = CreateFontW(-MulDiv(15, dpi, 96), 0, 0, 0, FW_NORMAL, 0, 0, 0,
+						  DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+						  CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+						  FIXED_PITCH, L"Consolas");
+		title = CreateFontW(-MulDiv(21, dpi, 96), 0, 0, 0, FW_BOLD, 0, 0, 0,
+							DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+							CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+							DEFAULT_PITCH, L"Microsoft YaHei UI");
+		bold = CreateFontW(-MulDiv(15, dpi, 96), 0, 0, 0, FW_BOLD, 0, 0, 0,
+						   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+						   CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+						   DEFAULT_PITCH, L"Microsoft YaHei UI");
+		old = (HFONT)SelectObject(dc, body);
+		GetTextMetricsW(dc, &tm);
+		lineH = tm.tmHeight + MulDiv(4, dpi, 96);
 		SetBkMode(dc, TRANSPARENT);
-		DrawTextW(dc, g_help_text, -1, &rc, DT_LEFT | DT_TOP | DT_NOPREFIX);
-		if (font) {
-			SelectObject(dc, old);
-			DeleteObject(font);
+		x = MulDiv(22, dpi, 96);
+		descX = MulDiv(240, dpi, 96);
+		y = MulDiv(12, dpi, 96);
+		idx = 0;
+		i = 0;
+		while (g_help_text[i]) {
+			len = 0;
+			tab = -1;
+			while (g_help_text[i] && g_help_text[i] != '\n') {
+				if (len < 299) {
+					line[len] = g_help_text[i];
+					if (g_help_text[i] == '\t') {
+						tab = len;
+					}
+					len++;
+				}
+				i++;
+			}
+			if (g_help_text[i] == '\n') {
+				i++;
+			}
+			line[len] = 0;
+			if (len == 0) {
+				y += lineH;
+				idx++;
+				continue;
+			}
+			if (idx == 0) {
+				SelectObject(dc, title);
+				r.left = x;
+				r.top = y;
+				r.right = rc.right - MulDiv(10, dpi, 96);
+				r.bottom = y + MulDiv(34, dpi, 96);
+				DrawTextW(dc, line, len, &r,
+						  DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+				y += MulDiv(38, dpi, 96);
+				idx++;
+				continue;
+			}
+			if (line[0] == 0x3010) { /* （section header starts with U+3010 */
+				SelectObject(dc, bold);
+				r.left = x;
+				r.top = y;
+				r.right = rc.right - MulDiv(10, dpi, 96);
+				r.bottom = y + lineH;
+				DrawTextW(dc, line, len, &r,
+						  DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+			} else if (tab > 0) {
+				SelectObject(dc, cmd);
+				r.left = x;
+				r.top = y;
+				r.right = descX - MulDiv(8, dpi, 96);
+				r.bottom = y + lineH;
+				DrawTextW(dc, line, tab, &r,
+						  DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX |
+							  DT_END_ELLIPSIS);
+				SelectObject(dc, body);
+				r.left = descX;
+				r.top = y;
+				r.right = rc.right - MulDiv(10, dpi, 96);
+				r.bottom = y + lineH;
+				ln = len - tab - 1;
+				DrawTextW(dc, line + tab + 1, ln, &r,
+						  DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+			} else if (tab == 0) {
+				SelectObject(dc, body);
+				r.left = descX;
+				r.top = y;
+				r.right = rc.right - MulDiv(10, dpi, 96);
+				r.bottom = y + lineH;
+				DrawTextW(dc, line + 1, len - 1, &r,
+						  DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+			} else {
+				SelectObject(dc, body);
+				r.left = x;
+				r.top = y;
+				r.right = rc.right - MulDiv(10, dpi, 96);
+				r.bottom = y + lineH;
+				DrawTextW(dc, line, len, &r,
+						  DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
+			}
+			y += lineH;
+			idx++;
 		}
+		SelectObject(dc, old);
+		DeleteObject(body);
+		DeleteObject(cmd);
+		DeleteObject(title);
+		DeleteObject(bold);
 		EndPaint(hwnd, &ps);
 		return 0;
 	}
@@ -1002,10 +1101,6 @@ static LRESULT CALLBACK help_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		DestroyWindow(hwnd);
 		return 0;
 	}
-	if (msg == WM_LBUTTONUP) {
-		DestroyWindow(hwnd);
-		return 0;
-	}
 	return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
@@ -1015,22 +1110,22 @@ static void virgo_help(Virgo *v)
 		L"virgo 使用说明\n"
 		L"──────────────────────────────\n"
 		L"【热键】\n"
-		L"  Alt + 1..8              切换到桌面 1..8\n"
-		L"  Alt + Shift + 1..8      将当前活动窗口移到桌面 1..8\n"
-		L"  Alt + Ctrl + Shift + S  启用 / 停用切换与移窗热键\n"
-		L"  Alt + Ctrl + Shift + Q  退出并显示所有窗口\n"
+		L"Alt + 1..8\t切换到桌面 1..8\n"
+		L"Alt + Shift + 1..8\t将当前活动窗口移到桌面 1..8\n"
+		L"Alt + Ctrl + Shift + S\t启用 / 停用切换与移窗热键\n"
+		L"Alt + Ctrl + Shift + Q\t退出并显示所有窗口\n"
 		L"\n"
 		L"【托盘右键菜单】\n"
-		L"  Switch to Desktop       切换到 Desktop 1..8（勾选=当前桌面）\n"
-		L"  Move <应用名> to        把当前活动窗口独占移到 Desktop 1..8\n"
-		L"                          空桌面无活动窗口时此项为灰色\n",
-		L"  Enable Hotkeys          启用 / 停用切换与移窗热键\n"
-		L"  Start with Windows      开机自动启动 virgo（勾选=已启用）\n"
-		L"  Refresh Windows         立即重新核对并同步窗口归属\n"
-		L"  Recover Hidden Windows  找回无归属的隐藏窗口（幽灵窗口兜底）\n"
-		L"  Help                    显示本说明\n"
-		L"  Restart                 重启 virgo：新进程无缝接管桌面状态\n"
-		L"  Quit                    退出并显示所有窗口\n"
+		L"Switch to Desktop\t切换到 Desktop 1..8（勾选=当前桌面）\n"
+		L"Move <应用名> to\t把当前活动窗口独占移到 Desktop 1..8\n"
+		L"\t空桌面无活动窗口时此项为灰色\n",
+		L"Enable Hotkeys\t启用 / 停用切换与移窗热键\n"
+		L"Start with Windows\t开机自动启动 virgo（勾选=已启用）\n"
+		L"Refresh Windows\t立即重新核对并同步窗口归属\n"
+		L"Recover Hidden Windows\t找回无归属的隐藏窗口（幽灵窗口兜底）\n"
+		L"Help\t显示本说明\n"
+		L"Restart\t重启 virgo：新进程无缝接管桌面状态\n"
+		L"Quit\t退出并显示所有窗口\n"
 		L"\n"
 		L"【说明】\n"
 		L"  · 在另一桌面再次打开已运行的单实例应用时，会把它的窗口\n"
@@ -1040,25 +1135,149 @@ static void virgo_help(Virgo *v)
 		L"    启动会按状态记录和窗口标记自动接管隐藏窗口。\n"
 		L"  · Restart 走接管流程：旧进程不恢复窗口，新进程接手。\n"
 		L"\n"
-		L"  （按 Esc、Enter 或单击窗口关闭）\n"
+		L"  （按 Esc 或 Enter 关闭）\n"
 	};
 	WNDCLASSW wc = {0};
 	RECT wa;
 	HWND hwnd;
 	MSG m;
+	HDC sdc;
 	unsigned i;
-	int w = 660, h = 560, x, y;
+	int dpi, w, h, x, y, lineH, descX, x0, needW, needH, len, tab, iy;
+	HFONT mBody, mCmd, mTitle, mBold, mOld;
+	TEXTMETRICW mtm;
+	SIZE ext;
+	RECT wr;
+	DWORD style;
+	wchar_t mline[300];
 	g_help_text[0] = 0;
 	for (i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
 		lstrcatW(g_help_text, parts[i]);
 	}
 	wc.lpfnWndProc = help_proc;
 	wc.hInstance = GetModuleHandleA(NULL);
+	wc.hIcon = LoadIconA(wc.hInstance, MAKEINTRESOURCEA(1));
 	wc.hCursor = LoadCursorA(NULL, IDC_ARROW);
 	wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
 	wc.lpszClassName = L"virgo_help";
 	RegisterClassW(&wc);
+	sdc = GetDC(NULL);
+	dpi = sdc ? GetDeviceCaps(sdc, LOGPIXELSY) : 96;
+	if (!dpi) {
+		dpi = 96;
+	}
+	/* measure the text so the window fits its content exactly */
+	mBody = CreateFontW(-MulDiv(15, dpi, 96), 0, 0, 0, FW_NORMAL, 0, 0, 0,
+						DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+						CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+						DEFAULT_PITCH, L"Microsoft YaHei UI");
+	mCmd = CreateFontW(-MulDiv(15, dpi, 96), 0, 0, 0, FW_NORMAL, 0, 0, 0,
+					   DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+					   CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+					   FIXED_PITCH, L"Consolas");
+	mTitle = CreateFontW(-MulDiv(21, dpi, 96), 0, 0, 0, FW_BOLD, 0, 0, 0,
+						 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+						 CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+						 DEFAULT_PITCH, L"Microsoft YaHei UI");
+	mBold = CreateFontW(-MulDiv(15, dpi, 96), 0, 0, 0, FW_BOLD, 0, 0, 0,
+						DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+						CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+						DEFAULT_PITCH, L"Microsoft YaHei UI");
+	descX = MulDiv(240, dpi, 96);
+	x0 = MulDiv(22, dpi, 96);
+	needW = MulDiv(360, dpi, 96);
+	needH = MulDiv(12 + 38 + 16, dpi, 96);
+	mOld = (HFONT)SelectObject(sdc, mBody);
+	GetTextMetricsW(sdc, &mtm);
+	lineH = mtm.tmHeight + MulDiv(4, dpi, 96);
+	i = 0;
+	iy = 0;
+	while (g_help_text[i]) {
+		len = 0;
+		tab = -1;
+		while (g_help_text[i] && g_help_text[i] != '\n') {
+			if (len < 299) {
+				mline[len] = g_help_text[i];
+				if (g_help_text[i] == '\t') {
+					tab = len;
+				}
+				len++;
+			}
+			i++;
+		}
+		if (g_help_text[i] == '\n') {
+			i++;
+		}
+		mline[len] = 0;
+		if (iy == 0) {
+			SelectObject(sdc, mTitle);
+			GetTextExtentPoint32W(sdc, mline, len, &ext);
+			if (x0 + ext.cx > needW) {
+				needW = x0 + ext.cx;
+			}
+		} else {
+			needH += lineH;
+			if (len) {
+				if (mline[0] == 0x3010) {
+					SelectObject(sdc, mBold);
+					GetTextExtentPoint32W(sdc, mline, len, &ext);
+					if (x0 + ext.cx > needW) {
+						needW = x0 + ext.cx;
+					}
+				} else if (tab > 0) {
+					SelectObject(sdc, mCmd);
+					GetTextExtentPoint32W(sdc, mline, tab, &ext);
+					if (x0 + ext.cx > needW) {
+						needW = x0 + ext.cx;
+					}
+					SelectObject(sdc, mBody);
+					GetTextExtentPoint32W(sdc, mline + tab + 1,
+										  len - tab - 1, &ext);
+					if (descX + ext.cx > needW) {
+						needW = descX + ext.cx;
+					}
+				} else if (tab == 0) {
+					SelectObject(sdc, mBody);
+					GetTextExtentPoint32W(sdc, mline + 1, len - 1, &ext);
+					if (descX + ext.cx > needW) {
+						needW = descX + ext.cx;
+					}
+				} else {
+					SelectObject(sdc, mBody);
+					GetTextExtentPoint32W(sdc, mline, len, &ext);
+					if (x0 + ext.cx > needW) {
+						needW = x0 + ext.cx;
+					}
+				}
+			}
+		}
+		iy++;
+	}
+	SelectObject(sdc, mOld);
+	DeleteObject(mBody);
+	DeleteObject(mCmd);
+	DeleteObject(mTitle);
+	DeleteObject(mBold);
+	if (sdc) {
+		ReleaseDC(NULL, sdc);
+	}
+	w = needW + MulDiv(28, dpi, 96);
+	h = needH;
+	style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
+	wr.left = 0;
+	wr.top = 0;
+	wr.right = w;
+	wr.bottom = h;
+	AdjustWindowRectEx(&wr, style, FALSE, 0);
+	w = wr.right - wr.left;
+	h = wr.bottom - wr.top;
 	SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+	if (h > (wa.bottom - wa.top) - MulDiv(24, dpi, 96)) {
+		h = (wa.bottom - wa.top) - MulDiv(24, dpi, 96);
+	}
+	if (w > (wa.right - wa.left) - MulDiv(16, dpi, 96)) {
+		w = (wa.right - wa.left) - MulDiv(16, dpi, 96);
+	}
 	x = wa.left + ((wa.right - wa.left) - w) / 2;
 	y = wa.top + ((wa.bottom - wa.top) - h) / 2;
 	if (x < 0) {
@@ -1073,6 +1292,10 @@ static void virgo_help(Virgo *v)
 	if (!hwnd) {
 		return;
 	}
+	SendMessageW(hwnd, WM_SETICON, ICON_BIG,
+				 (LPARAM)LoadIconA(wc.hInstance, MAKEINTRESOURCEA(1)));
+	SendMessageW(hwnd, WM_SETICON, ICON_SMALL,
+				 (LPARAM)LoadIconA(wc.hInstance, MAKEINTRESOURCEA(1)));
 	g_help_hwnd = hwnd;
 	SetForegroundWindow(hwnd);
 	SetFocus(hwnd);
@@ -1519,6 +1742,7 @@ void __main(void)
 	if (g_takeover) {
 		ResetEvent(g_takeover);
 	}
+	SetProcessDPIAware();
 	virgo_init(&v);
 	/* event driven loop: block on messages OR the takeover event, no timer */
 	for (;;) {
