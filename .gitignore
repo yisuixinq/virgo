@@ -17,3 +17,6 @@
 *.out
 *.app
 *.zip
+
+# Runtime state (crash recovery)
+virgo.state
